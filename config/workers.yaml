@@ -1,0 +1,10 @@
+
+workers:
+  - name: worker-1
+    url: http://worker-1:8001
+
+  - name: worker-2
+    url: http://worker-2:8002
+
+  - name: worker-3
+    url: http://worker-3:8003
