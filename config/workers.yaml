@@ -1,10 +1,12 @@
-
 workers:
   - name: worker-1
     url: http://worker-1:8001
+    max_concurrency: 10
 
   - name: worker-2
     url: http://worker-2:8002
+    max_concurrency: 10
 
   - name: worker-3
     url: http://worker-3:8003
+    max_concurrency: 10

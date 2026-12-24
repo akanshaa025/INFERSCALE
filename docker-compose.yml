@@ -25,6 +25,7 @@ services:
       - "8000:8000"
     environment:
       INFER_SCALE_API_KEY: dev-secret-key
+      POLICY: least_connections
     depends_on:
       - worker-1
       - worker-2

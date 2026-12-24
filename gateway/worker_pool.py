@@ -2,8 +2,8 @@
 import asyncio
 import httpx
 import yaml
-
-
+from gateway.policies import round_robin, least_connections
+import os
 class WorkerPool:
     def __init__(self, config_path="config/workers.yaml"):
         with open(config_path, "r") as file:
@@ -11,10 +11,12 @@ class WorkerPool:
 
         self.workers = config["workers"]
         self.current_worker = 0
-
+        self.scheduling_state = {"rr": 0}
+        self.policy = os.getenv("POLICY", "round_robin")
         for worker in self.workers:
             worker["healthy"] = True
             worker["failure_count"] = 0
+            worker["inflight"] = 0
 
     def get_workers(self):
         return self.workers
@@ -44,20 +46,14 @@ class WorkerPool:
                 await self.check_worker_health(worker)
 
             await asyncio.sleep(2)
-
     def get_next_worker(self):
         healthy_workers = [
             worker for worker in self.workers
             if worker["healthy"]
         ]
-
-        if not healthy_workers:
-            return None
-
-        worker = healthy_workers[
-            self.current_worker % len(healthy_workers)
-        ]
-
-        self.current_worker += 1
-
-        return worker
+        if self.policy == "least_connections":
+            return least_connections(healthy_workers)
+        return round_robin(
+            healthy_workers,
+            self.scheduling_state
+        )

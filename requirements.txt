@@ -3,3 +3,4 @@ uvicorn[standard]
 httpx
 PyYAML
 openai
+pytest
