@@ -2,19 +2,26 @@
 import os
 import uuid
 import asyncio
+import time
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, Header, HTTPException, Depends
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
+from starlette.background import BackgroundTask
+from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from pydantic import BaseModel
 
 from gateway.worker_pool import WorkerPool
 from gateway.scheduler import Scheduler
+from gateway.cache import ResponseCache
+from gateway import metrics
+from gateway.request_logger import write_request_log
 
 
 worker_pool = WorkerPool()
 scheduler = Scheduler(worker_pool)
+response_cache = ResponseCache()
 
 
 @asynccontextmanager
@@ -45,6 +52,7 @@ class ChatRequest(BaseModel):
     model: str
     messages: list[dict]
     stream: bool = True
+    temperature: float = 1.0
 
 
 async def verify_api_key(x_api_key: str = Header(default=None)):
@@ -62,7 +70,14 @@ async def add_request_id(request: Request, call_next):
         str(uuid.uuid4())
     )
 
+    request.state.request_id = request_id
+
     response = await call_next(request)
+
+    metrics.REQUEST_COUNT.labels(
+        status=str(response.status_code)
+    ).inc()
+
     response.headers["X-Request-ID"] = request_id
 
     return response
@@ -74,6 +89,14 @@ async def health_check():
         "status": "healthy",
         "service": "inferscale-gateway"
     }
+
+
+@app.get("/metrics")
+async def prometheus_metrics():
+    return Response(
+        generate_latest(),
+        media_type=CONTENT_TYPE_LATEST
+    )
 
 
 @app.get("/v1/models")
@@ -93,6 +116,7 @@ async def list_models():
 @app.post("/v1/chat/completions")
 async def chat_completions(
     request: ChatRequest,
+    http_request: Request,
     api_key: str = Depends(verify_api_key)
 ):
     worker = None
@@ -101,6 +125,47 @@ async def chat_completions(
     token_iterator = None
     first_chunk = None
 
+    request_start_time = time.perf_counter()
+    request_id = http_request.state.request_id
+
+    queue_wait = 0.0
+    ttft = None
+    retries = 0
+
+    request_body = request.model_dump()
+
+    # Check the cache before acquiring a worker.
+    cached_response = response_cache.get(request_body)
+
+    if cached_response is not None:
+        metrics.CACHE_RESULTS.labels(result="hit").inc()
+
+        def log_cache_hit():
+            write_request_log(
+                request_id=request_id,
+                worker=None,
+                status=200,
+                queue_wait=0.0,
+                ttft=None,
+                latency=time.perf_counter() - request_start_time,
+                cache_result="HIT",
+                retries=0
+            )
+
+        async def cached_stream():
+            yield cached_response
+
+        return StreamingResponse(
+            cached_stream(),
+            media_type="text/event-stream",
+            headers={
+                "X-Cache": "HIT"
+            },
+            background=BackgroundTask(log_cache_hit)
+        )
+
+    metrics.CACHE_RESULTS.labels(result="miss").inc()
+
     # Original attempt + one retry.
     for attempt in range(2):
         worker = None
@@ -108,9 +173,11 @@ async def chat_completions(
         worker_response = None
 
         try:
-            # Acquire a worker, returning HTTP 503 if capacity is unavailable.
+            # Acquire a worker.
             try:
                 worker, queue_wait = await scheduler.acquire()
+
+                metrics.QUEUE_WAIT.observe(queue_wait)
 
             except TimeoutError:
                 raise HTTPException(
@@ -126,8 +193,7 @@ async def chat_completions(
                     headers={"Retry-After": "5"}
                 )
 
-            # Finite timeouts allow connection and first-token failures
-            # to trigger the retry logic.
+            # Configure finite timeouts.
             client = httpx.AsyncClient(
                 timeout=httpx.Timeout(
                     connect=5.0,
@@ -140,7 +206,7 @@ async def chat_completions(
             worker_request = client.build_request(
                 "POST",
                 f"{worker['url']}/v1/chat/completions",
-                json=request.model_dump()
+                json=request_body
             )
 
             worker_response = await client.send(
@@ -159,6 +225,8 @@ async def chat_completions(
                 client = None
 
                 if attempt == 0:
+                    retries += 1
+                    metrics.RETRY_COUNT.inc()
                     continue
 
                 raise HTTPException(
@@ -189,6 +257,11 @@ async def chat_completions(
 
             try:
                 first_chunk = await token_iterator.__anext__()
+
+                if first_chunk:
+                    ttft = time.perf_counter() - request_start_time
+                    metrics.TIME_TO_FIRST_TOKEN.observe(ttft)
+
             except StopAsyncIteration:
                 first_chunk = b""
 
@@ -207,6 +280,8 @@ async def chat_completions(
                 worker = None
 
             if attempt == 0:
+                retries += 1
+                metrics.RETRY_COUNT.inc()
                 continue
 
             raise HTTPException(
@@ -232,19 +307,53 @@ async def chat_completions(
             detail="Unable to connect to a worker"
         )
 
+    selected_worker = worker["name"]
+
+    # Forward the response while collecting chunks for caching.
     async def stream_response():
+        response_chunks = []
+
         try:
             if first_chunk:
+                response_chunks.append(first_chunk)
                 yield first_chunk
 
             # No retry is allowed after streaming begins.
             async for chunk in token_iterator:
+                response_chunks.append(chunk)
                 yield chunk
 
+            # Cache only successfully completed responses
+            # with temperature equal to zero.
+            if (
+                response_chunks
+                and request_body.get("temperature") == 0
+            ):
+                response_cache.set(
+                    request_body,
+                    b"".join(response_chunks)
+                )
+
         finally:
+            metrics.REQUEST_LATENCY.observe(
+                time.perf_counter() - request_start_time
+            )
+
             await worker_response.aclose()
             await client.aclose()
             await scheduler.release(worker)
+
+    def log_completed_request():
+        write_request_log(
+            request_id=request_id,
+            worker=selected_worker,
+            status=200,
+            queue_wait=queue_wait,
+            ttft=ttft,
+            latency=time.perf_counter() - request_start_time,
+            cache_result="MISS",
+            retries=retries
+        )
 
     return StreamingResponse(
         stream_response(),
@@ -253,6 +362,8 @@ async def chat_completions(
             "text/event-stream"
         ),
         headers={
-            "X-Routed-To": worker["name"]
-        }
+            "X-Routed-To": selected_worker,
+            "X-Cache": "MISS"
+        },
+        background=BackgroundTask(log_completed_request)
     )
