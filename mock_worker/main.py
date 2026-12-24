@@ -13,6 +13,7 @@ active_requests = 0
 worker_failed = False
 fail_next_request = False
 fail_after_first_token = False
+delay_first_token = False
 
 
 @app.get("/health")
@@ -55,6 +56,7 @@ async def chat(body: dict):
 
     async def generate_tokens():
         global active_requests, fail_after_first_token
+        global delay_first_token
 
         active_requests += 1
 
@@ -65,6 +67,12 @@ async def chat(body: dict):
             )
 
             for i in range(max_tokens):
+
+                # Delay the first token to simulate a timeout.
+                if i == 0 and delay_first_token:
+                    delay_first_token = False
+                    await asyncio.sleep(12)
+
                 delay = TOKEN_DELAY * (1 + active_requests / 4)
                 await asyncio.sleep(delay)
 
@@ -141,4 +149,15 @@ async def fail_after_first():
     return {
         "status": "success",
         "message": "Next chat stream will fail after its first token"
+    }
+
+
+@app.post("/delay-first-token")
+async def delay_first():
+    global delay_first_token
+    delay_first_token = True
+
+    return {
+        "status": "success",
+        "message": "Next chat stream will delay its first token by 12 seconds"
     }

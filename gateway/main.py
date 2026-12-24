@@ -126,7 +126,16 @@ async def chat_completions(
                     headers={"Retry-After": "5"}
                 )
 
-            client = httpx.AsyncClient(timeout=None)
+            # Finite timeouts allow connection and first-token failures
+            # to trigger the retry logic.
+            client = httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    connect=5.0,
+                    read=10.0,
+                    write=5.0,
+                    pool=5.0
+                )
+            )
 
             worker_request = client.build_request(
                 "POST",
