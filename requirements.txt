@@ -4,3 +4,5 @@ httpx
 PyYAML
 openai
 pytest
+prometheus-client
+locust

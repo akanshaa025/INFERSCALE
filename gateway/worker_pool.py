@@ -23,7 +23,6 @@ class WorkerPool:
             worker["failure_count"] = 0
             worker["inflight"] = 0
 
-            # Initialize Prometheus worker metrics.
             metrics.WORKER_HEALTH.labels(
                 worker=worker["name"]
             ).set(1)
@@ -42,24 +41,27 @@ class WorkerPool:
                     f"{worker['url']}/health"
                 )
 
-            if response.status_code == 200:
+            health_data = response.json()
+
+            if (
+                response.status_code == 200
+                and health_data.get("status") == "healthy"
+            ):
                 worker["failure_count"] = 0
                 worker["healthy"] = True
             else:
                 worker["failure_count"] += 1
 
-        except httpx.RequestError:
+        except (httpx.RequestError, ValueError):
             worker["failure_count"] += 1
 
         if worker["failure_count"] >= 3:
             worker["healthy"] = False
 
-        # Update Prometheus worker health metric.
         metrics.WORKER_HEALTH.labels(
             worker=worker["name"]
         ).set(1 if worker["healthy"] else 0)
 
-        # Update Prometheus in-flight request metric.
         metrics.WORKER_INFLIGHT.labels(
             worker=worker["name"]
         ).set(worker["inflight"])
