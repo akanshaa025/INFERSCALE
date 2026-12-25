@@ -1,0 +1,8 @@
+Experiment,Condition,Users,Median_P50_TTFT_ms,P50_Range_ms,Median_P95_TTFT_ms,P95_Range_ms,Median_Throughput_req_s,POST_Failures,Notes
+1,Round-robin,16,48,47-50,65,63-74,5.04,0,Normal-load comparison
+1,Least-connections,16,44,44-48,59,56-69,5.07,0,Normal-load comparison
+1,Round-robin,64,9900,770-9900,10000,1100-10000,1.20,438,Overload; failures ranged 0-442; results highly variable
+1,Least-connections,64,620,610-9900,980,980-10000,11.02,0,Overload; failures ranged 0-441; results highly variable
+2,Cache OFF,32,56,55-56,72,71-74,9.08,0,Repeated-prompt workload
+2,Cache ON,32,46,46-47,64,62-64,10.73,0,Median cache hit rate 30.8 percent
+3,Worker failure simulation,21,56,56-56,76,76-76,5.97,0,Worker excluded after health checks; no request failures recorded

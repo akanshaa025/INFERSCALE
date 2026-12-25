@@ -1,0 +1,7 @@
+{
+  "workload": "W-repeat",
+  "repeated_prompt_percentage": 30,
+  "max_tokens": 32,
+  "temperature": 0,
+  "repeated_prompt_file": "repeated.txt"
+}

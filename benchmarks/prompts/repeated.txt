@@ -1,0 +1,1 @@
+Explain how a load balancer distributes incoming requests across multiple backend workers. Give a brief example.

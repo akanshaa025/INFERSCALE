@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/v1/chat/completions,CatchResponseError('Unexpected status code: 503'),395,2026-12-25T11:22:14Z,2026-12-25T11:23:59Z

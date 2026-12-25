@@ -1,0 +1,9 @@
+{
+  "workload": "W-mixed",
+  "short_prompt_percentage": 80,
+  "long_prompt_percentage": 20,
+  "max_tokens": 32,
+  "temperature": 0.7,
+  "short_prompt_file": "short.txt",
+  "long_prompt_file": "long.txt"
+}
