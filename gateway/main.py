@@ -46,6 +46,13 @@ app = FastAPI(
 )
 
 API_KEY = os.getenv("INFER_SCALE_API_KEY", "dev-secret-key")
+CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").lower() == "true"
+POLICY = os.getenv("POLICY", "round_robin").lower()
+
+ROUTE_REASONS = {
+    "round_robin": "next worker in rotation",
+    "least_connections": "lowest active connections"
+}
 
 
 class ChatRequest(BaseModel):
@@ -53,6 +60,7 @@ class ChatRequest(BaseModel):
     messages: list[dict]
     stream: bool = True
     temperature: float = 1.0
+    max_tokens: int = 32
 
 
 async def verify_api_key(x_api_key: str = Header(default=None)):
@@ -134,8 +142,11 @@ async def chat_completions(
 
     request_body = request.model_dump()
 
-    # Check the cache before acquiring a worker.
-    cached_response = response_cache.get(request_body)
+    # Check the cache only when caching is enabled.
+    cached_response = None
+
+    if CACHE_ENABLED:
+        cached_response = response_cache.get(request_body)
 
     if cached_response is not None:
         metrics.CACHE_RESULTS.labels(result="hit").inc()
@@ -309,6 +320,11 @@ async def chat_completions(
 
     selected_worker = worker["name"]
 
+    route_reason = ROUTE_REASONS.get(
+        POLICY,
+        "selected by configured routing policy"
+    )
+
     # Forward the response while collecting chunks for caching.
     async def stream_response():
         response_chunks = []
@@ -323,10 +339,10 @@ async def chat_completions(
                 response_chunks.append(chunk)
                 yield chunk
 
-            # Cache only successfully completed responses
-            # with temperature equal to zero.
+            # Cache only when caching is enabled and temperature is zero.
             if (
-                response_chunks
+                CACHE_ENABLED
+                and response_chunks
                 and request_body.get("temperature") == 0
             ):
                 response_cache.set(
@@ -363,6 +379,7 @@ async def chat_completions(
         ),
         headers={
             "X-Routed-To": selected_worker,
+            "X-Route-Reason": route_reason,
             "X-Cache": "MISS"
         },
         background=BackgroundTask(log_completed_request)

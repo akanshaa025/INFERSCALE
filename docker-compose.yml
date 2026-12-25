@@ -23,9 +23,13 @@ services:
     command: uvicorn gateway.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
+      - "8089:8089"
+    volumes:
+      - .:/app
     environment:
       INFER_SCALE_API_KEY: dev-secret-key
-      POLICY: least_connections
+      POLICY: round_robin
+      CACHE_ENABLED: "false"
     depends_on:
       - worker-1
       - worker-2
